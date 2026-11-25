@@ -60,4 +60,4 @@ android/key.properties
 functions/.env.*
 !functions/.env.example
 .secret.local
-privacy_policy.html
+
