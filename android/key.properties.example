@@ -1,0 +1,6 @@
+# Copy to key.properties and set your private release keystore details.
+# storeFile is relative to the android directory; use forward slashes on Windows.
+storeFile=app/upload-keystore.jks
+storePassword=replace-with-your-keystore-password
+keyAlias=upload
+keyPassword=replace-with-your-key-password

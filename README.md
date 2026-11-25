@@ -13,6 +13,53 @@ A phone-first Flutter + Firebase starter app for landlords to manage properties,
 - Payment history with method and date/month context
 - Clean mobile bottom navigation and responsive bottom-sheet forms
 - Firestore security rules
+- Transparent app branding, Android/iOS launcher assets and animated startup splash
+- Light/dark appearance with sun/moon switch and a saved preference
+- Android exit confirmation, sign-out confirmation and unsaved-form protection
+- Password reset, password visibility and email verification actions
+- Form/service validation and immutable payment history in Firestore rules
+
+## Current build and checks
+
+Native Android and iOS folders already exist. Do not regenerate them for normal
+development; that can replace branding and platform configuration.
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug
+firebase emulators:exec --only firestore,auth --project demo-roomrent-manager "node --test firebase/firestore.rules.test.mjs"
+```
+
+The rules tests use local demo accounts and require Node.js, Java and the Firebase
+CLI. They cover ownership, unauthenticated access, field validation, references,
+immutable payment history and tenant archiving. They do not change production data.
+
+The Android Firebase configuration is already in `android/app/google-services.json`.
+For iOS, supply the matching Firebase configuration using FlutterFire. Initialization
+now lives in `lib/screens/startup_screen.dart`, so apply generated Firebase options
+there when adding another platform.
+
+Updated rules only take effect in production after publishing them to the intended
+Firebase project:
+
+```bash
+firebase deploy --only firestore:rules --project YOUR_FIREBASE_PROJECT_ID
+```
+
+Review legacy records before publishing: new writes must use the validated fields,
+payment history cannot be edited/deleted, and tenants are archived rather than
+hard-deleted. Keep Firebase Authentication email-enumeration protection enabled;
+client validation is also enforced by rules for Firestore writes. Firebase App
+Check enforcement and authentication policy require separate console setup.
+
+Release builds require your own signing key. Copy `android/key.properties.example`
+to `android/key.properties`, fill in your keystore details, then run
+`flutter build apk --release`. Release builds no longer fall back to the debug key.
+Signing files and local secrets are excluded from Git.
+
+Branding source and generation instructions: [assets/branding](assets/branding/README.md).
 
 ## Requirements
 
@@ -20,7 +67,7 @@ A phone-first Flutter + Firebase starter app for landlords to manage properties,
 - Firebase project
 - Android Studio / Android SDK or Xcode for iOS builds
 
-## 1. Generate Android/iOS platform folders
+## 1. Platform folders (only for a fresh source-only copy)
 
 This ZIP contains the Flutter application source. From the project root, generate the native runner folders once:
 
@@ -50,7 +97,7 @@ flutterfire configure
 
 Choose your Firebase project and Android/iOS platforms. This generates `lib/firebase_options.dart`.
 
-Then update `lib/main.dart` to initialize with generated options. Replace the existing `Firebase.initializeApp()` call with:
+Then update `lib/screens/startup_screen.dart` to initialize with generated options. Replace the existing `Firebase.initializeApp()` call with:
 
 ```dart
 await Firebase.initializeApp(
@@ -61,7 +108,7 @@ await Firebase.initializeApp(
 And add:
 
 ```dart
-import 'firebase_options.dart';
+import '../firebase_options.dart';
 ```
 
 The generated file is intentionally not included because it contains project-specific configuration and must be generated for your Firebase project.
@@ -103,7 +150,7 @@ All records are nested under the signed-in owner's UID. The included rules preve
 - The current MVP supports one owner account per dataset; there is no staff/manager role system yet.
 - Rent reminders, automatic WhatsApp delivery, PDF receipts/reports, image uploads, payment gateway collection and recurring invoice generation are planned extensions, not active integrations in this starter build. A WhatsApp reminder action must use a verified WhatsApp Business provider/API for automated delivery; a normal app cannot silently send WhatsApp messages.
 - Payments are records entered by the owner. This app does not itself verify bank/UPI transfers.
-- For production, add validation, backups, App Check, indexes if Firestore requests them, and test security rules before onboarding real tenants.
+- For production, configure App Check, server-managed backups and indexes if Firestore requests them. Validate rules against any existing records before deploying. Android device backup is disabled to avoid exporting tenant data through app backups.
 
 ## Suggested next production milestones
 
