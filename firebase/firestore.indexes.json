@@ -1,0 +1,10 @@
+{
+  "indexes": [
+    { "collectionGroup": "tenants", "queryScope": "COLLECTION_GROUP", "fields": [
+      { "fieldPath": "whatsappReminders", "order": "ASCENDING" }, { "fieldPath": "active", "order": "ASCENDING" }
+    ] },
+    { "collectionGroup": "payments", "queryScope": "COLLECTION", "fields": [
+      { "fieldPath": "tenantId", "order": "ASCENDING" }, { "fieldPath": "month", "order": "ASCENDING" }
+    ] }
+  ], "fieldOverrides": []
+}

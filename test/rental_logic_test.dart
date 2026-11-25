@@ -5,7 +5,7 @@ import 'package:roomrent_manager/models/rent_summary.dart';
 import 'package:roomrent_manager/utils/user_message.dart';
 import 'package:roomrent_manager/utils/validation.dart';
 
-Tenant tenant(String id, {bool active = true}) => Tenant(
+Tenant tenant(String id, {bool active = true, bool deleted = false}) => Tenant(
     id: id,
     name: id,
     phone: '9876543210',
@@ -16,8 +16,10 @@ Tenant tenant(String id, {bool active = true}) => Tenant(
     deposit: 0,
     dueDay: 1,
     joinedAt: DateTime(2026, 1),
-    active: active);
-RentPayment payment(String id, int amount, {String month = '2026-11'}) =>
+    active: active,
+    deleted: deleted);
+RentPayment payment(String id, int amount,
+        {String month = '2026-11', bool deleted = false}) =>
     RentPayment(
         id: id,
         tenantId: id,
@@ -28,9 +30,43 @@ RentPayment payment(String id, int amount, {String month = '2026-11'}) =>
         amount: amount,
         method: 'Cash',
         note: '',
-        paidAt: DateTime(2026, 11, 25));
+        paidAt: DateTime(2026, 11, 25),
+        deleted: deleted);
 
 void main() {
+  test(
+      'Deleted payments leave collection totals and restore the pending balance',
+      () {
+    final deleted = RentSummary(
+        [tenant('a')], [payment('a', 5000, deleted: true)], DateTime(2026, 11));
+    expect(deleted.collected, 0);
+    expect(deleted.pending, 5000);
+    final restored =
+        RentSummary([tenant('a')], [payment('a', 5000)], DateTime(2026, 11));
+    expect(restored.collected, 5000);
+    expect(restored.pending, 0);
+  });
+  test(
+      'Deleting a tenant removes expected rent while preserving their payment history',
+      () {
+    final summary = RentSummary([tenant('a', deleted: true), tenant('b')],
+        [payment('a', 2000)], DateTime(2026, 11));
+    expect(summary.expected, 5000);
+    expect(summary.collected, 2000);
+    expect(summary.pending, 5000);
+  });
+  test(
+      'Legacy records default to visible and deletion metadata survives parsing',
+      () {
+    expect(
+        PropertyUnit.fromMap('p', {'name': 'House', 'totalRooms': 1}).deleted,
+        isFalse);
+    expect(Tenant.fromMap('t', {'name': 'Tenant'}).deleted, isFalse);
+    expect(RentPayment.fromMap('pay', {'amount': 100}).deleted, isFalse);
+    expect(PropertyUnit.fromMap('p', {'deleted': true}).deleted, isTrue);
+    expect(Tenant.fromMap('t', {'deleted': true}).deleted, isTrue);
+    expect(RentPayment.fromMap('pay', {'deleted': true}).deleted, isTrue);
+  });
   test('Overpayments and archived tenants cannot hide another tenant balance',
       () {
     final summary = RentSummary(

@@ -1,7 +1,11 @@
 {
   "firestore": {
-    "rules": "firebase/firestore.rules"
+    "rules": "firebase/firestore.rules",
+    "indexes": "firebase/firestore.indexes.json"
   },
+  "functions": [{ "source": "functions", "codebase": "rent-reminders", "runtime": "nodejs22",
+    "ignore": ["node_modules", ".git", "test", "*.log", ".env.example"],
+    "predeploy": ["npm --prefix \"$RESOURCE_DIR\" test"] }],
   "emulators": {
     "auth": { "port": 9099 },
     "firestore": { "port": 8080 },

@@ -4,6 +4,7 @@ import '../theme/app_theme.dart';
 import '../utils/user_message.dart';
 import '../widgets/app_brand.dart';
 import '../widgets/app_exit_scope.dart';
+import 'trash_screen.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -130,6 +131,18 @@ class _AccountScreenState extends State<AccountScreen> {
                   ),
                 ],
               ))),
+      Card(
+          child: ListTile(
+        leading: const Icon(Icons.delete_outline_rounded),
+        title: const Text('Trash'),
+        subtitle:
+            const Text('Restore deleted properties, tenants and payments'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _busy
+            ? null
+            : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (context) => const TrashScreen())),
+      )),
       const Card(
           child: ListTile(
         leading: Icon(Icons.privacy_tip_outlined),

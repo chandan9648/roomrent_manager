@@ -10,6 +10,11 @@ import '../utils/validation.dart';
 import '../models/rent_summary.dart';
 import 'account_screen.dart';
 import '../theme/app_theme.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../models/record_type.dart';
+import '../widgets/delete_record_button.dart';
+import '../widgets/tenant_form_sheet.dart';
+import '../widgets/rent_reminder_sheet.dart';
 
 const ink = Color(0xFF172554),
     blue = Color(0xFF3457D5),
@@ -97,7 +102,9 @@ class DashboardScreen extends StatelessWidget {
                 final collected = summary.collected;
                 final pending = summary.pending;
                 final due = tenants
-                    .where((t) => (paidByTenant[t.id] ?? 0) < t.rent)
+                    .where((t) =>
+                        t.billedInMonth(now) &&
+                        (paidByTenant[t.id] ?? 0) < t.rent)
                     .toList()
                   ..sort((a, b) => a.dueDay.compareTo(b.dueDay));
                 return RefreshIndicator(
@@ -365,7 +372,11 @@ class _DueTile extends StatelessWidget {
                 style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 10))
-          ])
+          ]),
+          IconButton(
+              tooltip: 'WhatsApp rent reminder',
+              onPressed: () => showRentReminder(context, tenant),
+              icon: const Icon(Icons.chat_outlined)),
         ]));
   }
 }
@@ -496,7 +507,9 @@ class PropertiesScreen extends StatelessWidget {
                                     color:
                                         Theme.of(context).colorScheme.primary,
                                     fontWeight: FontWeight.w700,
-                                    fontSize: 12))
+                                    fontSize: 12)),
+                            _deleteAction(RecordType.property, p.id, p.name,
+                                'This property will move to Trash and disappear from Rooms and new tenant assignments. Existing tenants and payment history will stay.'),
                           ]));
                     });
           }));
@@ -574,13 +587,26 @@ class TenantsScreen extends StatelessWidget {
                                                 .colorScheme
                                                 .onSurface,
                                             fontWeight: FontWeight.bold)),
-                                    Text('Due ${t.dueDay}th',
+                                    Text('Due ${t.dueDay}',
                                         style: TextStyle(
                                             color: Theme.of(context)
                                                 .colorScheme
                                                 .onSurfaceVariant,
                                             fontSize: 11))
-                                  ])
+                                  ]),
+                              Column(mainAxisSize: MainAxisSize.min, children: [
+                                IconButton(
+                                    tooltip:
+                                        'Tenant details and WhatsApp reminder',
+                                    onPressed: () =>
+                                        showRentReminder(context, t),
+                                    icon: const Icon(Icons.chat_outlined)),
+                                _deleteAction(
+                                    RecordType.tenant,
+                                    t.id,
+                                    '${t.name} · Room ${t.roomNo}',
+                                    'This tenant will move to Trash and be removed from the active tenant list and expected rent totals. Existing payment history will stay.'),
+                              ]),
                             ])))
                         .toList());
           }));
@@ -660,10 +686,31 @@ class PaymentsScreen extends StatelessWidget {
                                                 .colorScheme
                                                 .onSurfaceVariant,
                                             fontSize: 11))
-                                  ])
+                                  ]),
+                              _deleteAction(
+                                  RecordType.payment,
+                                  p.id,
+                                  '${p.tenantName} · ${money.format(p.amount)} · ${rentMonthLabel(p.month)}',
+                                  'This payment will move to Trash and be excluded from rent collection totals. Any applicable pending rent will increase. This does not refund or reverse a bank or UPI payment.'),
                             ])))
                         .toList());
           }));
+}
+
+Widget _deleteAction(RecordType type, String id, String name, String warning) {
+  final service = FirestoreService.instance;
+  final ownerId = FirebaseAuth.instance.currentUser!.uid;
+  final label = '${type.label[0].toUpperCase()}${type.label.substring(1)}';
+  return DeleteRecordButton(
+    key: ValueKey('${type.collection}/$id'),
+    label: label,
+    name: name,
+    warning: warning,
+    onDelete: () =>
+        service.setRecordDeleted(type, id, deleted: true, ownerId: ownerId),
+    onRestore: () =>
+        service.setRecordDeleted(type, id, deleted: false, ownerId: ownerId),
+  );
 }
 
 class _PageFrame extends StatelessWidget {
@@ -751,66 +798,13 @@ Future<void> showTenantForm(BuildContext context) async {
         const SnackBar(content: Text('Please add a property first.')));
     return;
   }
-  final name = TextEditingController(),
-      phone = TextEditingController(),
-      room = TextEditingController(),
-      rent = TextEditingController(),
-      deposit = TextEditingController(),
-      day = TextEditingController(text: '1');
-  String propertyId = props.first.id;
   await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       isDismissible: false,
       enableDrag: false,
       backgroundColor: Theme.of(context).colorScheme.surface,
-      builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setLocal) => RentalFormSheet(
-              title: 'Add tenant',
-              controllers: [name, phone, room, rent, deposit, day],
-              saveLabel: 'Save tenant',
-              onSave: () async {
-                final p = props.firstWhere((p) => p.id == propertyId);
-                await FirestoreService.instance.addTenant(Tenant(
-                    id: '',
-                    name: name.text.trim(),
-                    phone: phone.text.trim(),
-                    propertyId: p.id,
-                    propertyName: p.name,
-                    roomNo: room.text.trim(),
-                    rent: int.parse(rent.text),
-                    deposit: int.tryParse(deposit.text) ?? 0,
-                    dueDay: int.parse(day.text.trim()),
-                    joinedAt: DateTime.now()));
-                return true;
-              },
-              children: [
-                _field(name, 'Tenant full name'),
-                _field(phone, 'Phone number',
-                    keyboard: TextInputType.phone,
-                    validator: InputValidation.phone),
-                DropdownButtonFormField<String>(
-                    initialValue: propertyId,
-                    decoration: const InputDecoration(labelText: 'Property'),
-                    items: props
-                        .map((p) =>
-                            DropdownMenuItem(value: p.id, child: Text(p.name)))
-                        .toList(),
-                    onChanged: (v) =>
-                        setLocal(() => propertyId = v ?? propertyId)),
-                _field(room, 'Room number',
-                    validator: (v) => InputValidation.requiredText(v, max: 30)),
-                _field(rent, 'Monthly rent (₹)',
-                    keyboard: TextInputType.number,
-                    validator: (v) => InputValidation.integer(v)),
-                _field(deposit, 'Security deposit (₹)',
-                    keyboard: TextInputType.number,
-                    validator: (v) =>
-                        InputValidation.integer(v, min: 0, optional: true)),
-                _field(day, 'Rent due day (1–28)',
-                    keyboard: TextInputType.number,
-                    validator: (v) => InputValidation.integer(v, max: 28)),
-              ])));
+      builder: (_) => TenantFormSheet(properties: props));
 }
 
 Future<void> showPaymentForm(BuildContext context, List<Tenant> tenants,
@@ -822,7 +816,9 @@ Future<void> showPaymentForm(BuildContext context, List<Tenant> tenants,
   }
   final amount = TextEditingController(), note = TextEditingController();
   String tenantId = tenants.first.id, method = 'Cash';
-  DateTime selected = DateTime.now();
+  DateTime selected = tenants.first.billedInMonth(DateTime.now())
+      ? DateTime.now()
+      : tenants.first.firstDueDate;
   await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -836,6 +832,10 @@ Future<void> showPaymentForm(BuildContext context, List<Tenant> tenants,
               saveLabel: 'Save payment',
               onSave: () async {
                 final t = tenants.firstWhere((t) => t.id == tenantId);
+                if (!t.billedInMonth(selected)) {
+                  throw ArgumentError(
+                      'Choose a month on or after the first rent due date.');
+                }
                 final n = int.tryParse(amount.text);
                 if (n == null || n <= 0) return false;
                 await FirestoreService.instance.addPayment(RentPayment(
@@ -861,7 +861,14 @@ Future<void> showPaymentForm(BuildContext context, List<Tenant> tenants,
                             value: t.id,
                             child: Text('${t.name} · ${t.roomNo}')))
                         .toList(),
-                    onChanged: (v) => setLocal(() => tenantId = v ?? tenantId)),
+                    onChanged: (v) => setLocal(() {
+                          tenantId = v ?? tenantId;
+                          final tenant =
+                              tenants.firstWhere((t) => t.id == tenantId);
+                          if (!tenant.billedInMonth(selected)) {
+                            selected = tenant.firstDueDate;
+                          }
+                        })),
                 _field(amount, 'Amount received (₹)',
                     keyboard: TextInputType.number,
                     validator: (v) => InputValidation.integer(v)),
@@ -875,7 +882,7 @@ Future<void> showPaymentForm(BuildContext context, List<Tenant> tenants,
                     onChanged: (v) => setLocal(() => method = v ?? method)),
                 ListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text('For month: ${monthLabel(selected)}'),
+                    title: Text('Rent due month: ${monthLabel(selected)}'),
                     trailing: Icon(Icons.calendar_month,
                         color: Theme.of(context).colorScheme.primary),
                     onTap: () async {

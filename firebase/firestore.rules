@@ -11,9 +11,49 @@ service cloud.firestore {
     function money(value, min) {
       return value is int && value >= min && value <= 100000000;
     }
+    function twoDigits(value) { return value < 10 ? '0' + string(value) : string(value); }
+    function dateKey(value) {
+      return string(value.year()) + '-' + twoDigits(value.month()) + '-' + twoDigits(value.day());
+    }
+    function firstDueDate(joined) {
+      let year = joined.month() == 12 ? joined.year() + 1 : joined.year();
+      let month = joined.month() == 12 ? 1 : joined.month() + 1;
+      let following = timestamp.date(month == 12 ? year + 1 : year, month == 12 ? 1 : month + 1, 1);
+      let lastDay = (following - duration.value(1, 'd')).day();
+      return timestamp.date(year, month, joined.day() < lastDay ? joined.day() : lastDay);
+    }
+    function validSchedule(data) {
+      return text(data.about, 1, 500) && data.rentSchedule == 'anniversary'
+        && data.joinedAt == timestamp.date(data.joinedAt.year(), data.joinedAt.month(), data.joinedAt.day())
+        && data.joinedOn == dateKey(data.joinedAt)
+        && data.firstDueOn == dateKey(firstDueDate(data.joinedAt))
+        && data.dueDay == data.joinedAt.day()
+        && data.phone.matches('\\+[1-9][0-9]{6,14}');
+    }
+    function validReminderPreference(data) {
+      return data.get('whatsappReminders', false) is bool
+        && (!('whatsappConsentAt' in data) || data.whatsappConsentAt is timestamp)
+        && (data.get('whatsappReminders', false) == false ||
+          (data.get('rentSchedule', 'calendar') == 'anniversary' && data.whatsappConsentAt is timestamp && data.whatsappConsentAt <= request.time));
+    }
+    function visible(data) {
+      return data.get('deleted', false) == false;
+    }
+    function newRecord(data) {
+      return visible(data) && !('deletedAt' in data);
+    }
+    function deletionOrRestore() {
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['deleted', 'deletedAt'])
+        && after.keys().hasAll(['deleted'])
+        && after.deleted is bool
+        && ((visible(before) && after.deleted == true && after.deletedAt == request.time)
+          || (!visible(before) && after.deleted == false && !('deletedAt' in after)));
+    }
     function validProperty(data) {
       return data.keys().hasAll(['name', 'address', 'totalRooms', 'createdAt'])
-        && data.keys().hasOnly(['name', 'address', 'totalRooms', 'createdAt'])
+        && data.keys().hasOnly(['name', 'address', 'totalRooms', 'createdAt', 'deleted', 'deletedAt'])
         && text(data.name, 1, 120) && text(data.address, 1, 500)
         && data.totalRooms is int && data.totalRooms >= 1 && data.totalRooms <= 10000
         && data.createdAt is timestamp;
@@ -22,15 +62,18 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'phone', 'propertyId', 'propertyName', 'roomNo',
           'rent', 'deposit', 'dueDay', 'joinedAt', 'active', 'createdAt'])
         && data.keys().hasOnly(['name', 'phone', 'propertyId', 'propertyName', 'roomNo',
-          'rent', 'deposit', 'dueDay', 'joinedAt', 'active', 'createdAt'])
+          'rent', 'deposit', 'dueDay', 'joinedAt', 'active', 'createdAt', 'deleted', 'deletedAt',
+          'about', 'joinedOn', 'firstDueOn', 'rentSchedule', 'whatsappReminders', 'whatsappConsentAt'])
         && text(data.name, 1, 120) && text(data.phone, 7, 25)
         && data.phone.matches('\\+?[0-9][0-9 ()-]{6,23}')
         && data.phone.replace('[^0-9]', '').size() >= 7
         && data.phone.replace('[^0-9]', '').size() <= 15
         && text(data.propertyId, 1, 128) && text(data.propertyName, 1, 120)
         && text(data.roomNo, 1, 30) && money(data.rent, 1) && money(data.deposit, 0)
-        && data.dueDay is int && data.dueDay >= 1 && data.dueDay <= 28
-        && data.joinedAt is timestamp && data.joinedAt <= request.time
+        && data.dueDay is int && data.dueDay >= 1 && data.dueDay <= 31
+        && data.joinedAt is timestamp && data.joinedAt <= request.time + duration.value(330, 'm')
+        && validReminderPreference(data)
+        && (data.get('rentSchedule', 'calendar') != 'anniversary' || validSchedule(data))
         && data.active is bool && data.createdAt is timestamp
         && exists(/databases/$(database)/documents/users/$(userId)/properties/$(data.propertyId))
         && data.propertyName == get(/databases/$(database)/documents/users/$(userId)/properties/$(data.propertyId)).data.name;
@@ -40,7 +83,7 @@ service cloud.firestore {
       return data.keys().hasAll(['tenantId', 'tenantName', 'propertyName', 'roomNo',
           'month', 'amount', 'method', 'note', 'paidAt', 'createdAt'])
         && data.keys().hasOnly(['tenantId', 'tenantName', 'propertyName', 'roomNo',
-          'month', 'amount', 'method', 'note', 'paidAt', 'createdAt'])
+          'month', 'amount', 'method', 'note', 'paidAt', 'createdAt', 'deleted', 'deletedAt'])
         && text(data.tenantId, 1, 128) && text(data.tenantName, 1, 120)
         && text(data.propertyName, 1, 120) && text(data.roomNo, 1, 30)
         && data.month is string && data.month.matches('(20[0-9]{2})-(0[1-9]|1[0-2])')
@@ -48,33 +91,56 @@ service cloud.firestore {
         && data.method in ['Cash', 'UPI', 'Bank transfer', 'Cheque', 'Other']
         && data.paidAt is timestamp && data.paidAt <= request.time
         && data.createdAt == request.time
-        && tenant.active == true && data.tenantName == tenant.name
+        && tenant.active == true && visible(tenant) && data.tenantName == tenant.name
+        && (tenant.get('rentSchedule', 'calendar') != 'anniversary' || data.month + '-31' >= tenant.firstDueOn)
         && data.propertyName == tenant.propertyName && data.roomNo == tenant.roomNo;
     }
     match /users/{userId}/properties/{propertyId} {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId) && validProperty(request.resource.data)
+        && newRecord(request.resource.data)
         && request.resource.data.createdAt == request.time;
-      allow update: if isOwner(userId) && validProperty(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['address', 'totalRooms']);
+      allow update: if isOwner(userId) && (deletionOrRestore()
+        || (visible(resource.data) && validProperty(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['address', 'totalRooms'])));
       // Preserve tenant references and historical payment records.
       allow delete: if false;
     }
     match /users/{userId}/tenants/{tenantId} {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId) && validTenant(userId, request.resource.data)
+        && request.resource.data.rentSchedule == 'anniversary'
+        && request.resource.data.whatsappReminders is bool
+        && (request.resource.data.whatsappReminders == false || request.resource.data.whatsappConsentAt == request.time)
+        && newRecord(request.resource.data)
+        && visible(get(/databases/$(database)/documents/users/$(userId)/properties/$(request.resource.data.propertyId)).data)
         && request.resource.data.active == true
         && request.resource.data.createdAt == request.time;
-      allow update: if isOwner(userId) && validTenant(userId, request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['phone', 'rent', 'deposit', 'dueDay', 'active']);
+      allow update: if isOwner(userId) && (deletionOrRestore()
+        || (visible(resource.data) && validTenant(userId, request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['phone', 'rent', 'deposit', 'dueDay', 'active', 'about', 'whatsappReminders', 'whatsappConsentAt'])
+          && (request.resource.data.get('whatsappReminders', false) == false
+            || (request.resource.data.get('whatsappConsentAt', null) == resource.data.get('whatsappConsentAt', null)
+                && resource.data.get('whatsappReminders', false) == true)
+            || request.resource.data.whatsappConsentAt == request.time)));
       allow delete: if false;
     }
     match /users/{userId}/payments/{paymentId} {
       allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && validPayment(userId, request.resource.data);
-      // Corrections need a separate, auditable adjustment workflow.
-      allow update, delete: if false;
+      allow create: if isOwner(userId) && newRecord(request.resource.data)
+        && validPayment(userId, request.resource.data);
+      // Only deletion metadata can change; the original amount and identity stay intact.
+      allow update: if isOwner(userId) && deletionOrRestore();
+      allow delete: if false;
+    }
+    match /users/{userId}/reminders/{reminderId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+    match /system/whatsapp {
+      allow read: if request.auth != null;
+      allow write: if false;
     }
   }
 }

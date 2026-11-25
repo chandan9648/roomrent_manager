@@ -56,3 +56,8 @@ android/key.properties
 !.env.example
 *service-account*.json
 *serviceAccount*.json
+**/node_modules/
+functions/.env.*
+!functions/.env.example
+.secret.local
+privacy_policy.html

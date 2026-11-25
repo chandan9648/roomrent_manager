@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/rental_models.dart';
+import '../models/record_type.dart';
 import '../utils/validation.dart';
+import '../utils/rent_schedule.dart';
 
 class FirestoreService {
   FirestoreService._();
@@ -16,21 +18,49 @@ class FirestoreService {
   CollectionReference<Map<String, dynamic>> _col(String name) =>
       _db.collection('users').doc(uid).collection(name);
 
-  Stream<List<PropertyUnit>> properties() => _col('properties')
-      .orderBy('createdAt', descending: true)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => PropertyUnit.fromMap(d.id, d.data())).toList());
-  Stream<List<Tenant>> tenants({bool activeOnly = true}) =>
+  Stream<List<PropertyUnit>> properties({bool includeDeleted = false}) =>
+      _col('properties').orderBy('createdAt', descending: true).snapshots().map(
+          (s) => s.docs
+              .map((d) => PropertyUnit.fromMap(d.id, d.data()))
+              .where((p) => includeDeleted || !p.deleted)
+              .toList());
+  Stream<List<Tenant>> tenants(
+          {bool activeOnly = true, bool includeDeleted = false}) =>
       _col('tenants').snapshots().map((s) => s.docs
           .map((d) => Tenant.fromMap(d.id, d.data()))
-          .where((t) => !activeOnly || t.active)
+          .where((t) =>
+              (includeDeleted || !t.deleted) && (!activeOnly || t.active))
           .toList());
-  Stream<List<RentPayment>> payments() => _col('payments')
-      .orderBy('paidAt', descending: true)
-      .snapshots()
-      .map((s) =>
-          s.docs.map((d) => RentPayment.fromMap(d.id, d.data())).toList());
+  Stream<List<RentPayment>> payments({bool includeDeleted = false}) =>
+      _col('payments').orderBy('paidAt', descending: true).snapshots().map(
+          (s) => s.docs
+              .map((d) => RentPayment.fromMap(d.id, d.data()))
+              .where((p) => includeDeleted || !p.deleted)
+              .toList());
+
+  Future<void> setRecordDeleted(RecordType type, String id,
+      {required bool deleted, required String ownerId}) async {
+    _documentId(id);
+    if (uid != ownerId) {
+      throw StateError(
+          'Sign in to the original account to change this record.');
+    }
+    final ref = _db
+        .collection('users')
+        .doc(ownerId)
+        .collection(type.collection)
+        .doc(id);
+    await _db.runTransaction((transaction) async {
+      final snapshot = await transaction.get(ref);
+      if (!snapshot.exists) throw StateError('This record no longer exists.');
+      if ((snapshot.data()?['deleted'] == true) == deleted) return;
+      transaction.update(ref, {
+        'deleted': deleted,
+        'deletedAt':
+            deleted ? FieldValue.serverTimestamp() : FieldValue.delete(),
+      });
+    });
+  }
 
   void _validate(Iterable<String?> messages) {
     for (final message in messages) {
@@ -58,13 +88,49 @@ class FirestoreService {
     _validate([
       InputValidation.requiredText(t.name),
       InputValidation.phone(t.phone),
+      InputValidation.requiredText(t.about, max: 500),
       InputValidation.requiredText(t.propertyName),
       InputValidation.requiredText(t.roomNo, max: 30),
       InputValidation.integer('${t.rent}'),
       InputValidation.integer('${t.deposit}', min: 0),
-      InputValidation.integer('${t.dueDay}', max: 28),
+      InputValidation.integer('${t.dueDay}', max: 31),
     ]);
+    final joined = parseDateKey(t.joinedOn);
+    if (joined == null ||
+        t.firstDueOn != dateKey(firstRentDue(joined)) ||
+        t.dueDay != joined.day ||
+        t.rentSchedule != 'anniversary' ||
+        normalizeWhatsAppPhone(t.phone) != t.phone) {
+      throw ArgumentError('Choose a valid move-in date and mobile number.');
+    }
     await _col('tenants').add(t.toMap());
+  }
+
+  Stream<bool> automaticRemindersEnabled() => _db
+      .doc('system/whatsapp')
+      .snapshots()
+      .map((snapshot) => snapshot.data()?['enabled'] == true);
+
+  Stream<Map<String, dynamic>?> reminderDeliveryStatus(
+          String tenantId, String month) =>
+      _col('reminders')
+          .doc('${tenantId}_$month')
+          .snapshots()
+          .map((snapshot) => snapshot.data());
+
+  Future<void> setWhatsAppReminders(Tenant tenant, bool enabled) async {
+    _documentId(tenant.id);
+    if (enabled &&
+        (tenant.rentSchedule != 'anniversary' ||
+            tenant.about.trim().isEmpty ||
+            normalizeWhatsAppPhone(tenant.phone) != tenant.phone)) {
+      throw ArgumentError(
+          'This tenant needs a valid mobile number, About and move-in date before automatic reminders can be enabled.');
+    }
+    await _col('tenants').doc(tenant.id).update({
+      'whatsappReminders': enabled,
+      if (enabled) 'whatsappConsentAt': FieldValue.serverTimestamp(),
+    });
   }
 
   Future<void> archiveTenant(String id) async {

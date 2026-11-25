@@ -5,20 +5,17 @@ class RentSummary {
   RentSummary(
       List<Tenant> tenants, List<RentPayment> payments, DateTime month) {
     final active = tenants
-        .where((t) =>
-            t.active &&
-            !DateTime(t.joinedAt.year, t.joinedAt.month)
-                .isAfter(DateTime(month.year, month.month)))
+        .where((t) => t.active && !t.deleted && t.billedInMonth(month))
         .toList();
     final paid = <String, int>{};
-    for (final payment in payments.where((p) => p.month == monthKey(month))) {
+    final visiblePayments =
+        payments.where((p) => !p.deleted && p.month == monthKey(month));
+    for (final payment in visiblePayments) {
       paid.update(payment.tenantId, (value) => value + payment.amount,
           ifAbsent: () => payment.amount);
     }
     expected = active.fold(0, (sum, tenant) => sum + tenant.rent);
-    collected = payments
-        .where((p) => p.month == monthKey(month))
-        .fold(0, (sum, payment) => sum + payment.amount);
+    collected = visiblePayments.fold(0, (sum, payment) => sum + payment.amount);
     pending = active.fold(
         0,
         (sum, tenant) =>

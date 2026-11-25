@@ -1,4 +1,10 @@
+import 'rent_schedule.dart';
+
 class InputValidation {
+  static String? whatsappPhone(String? value) =>
+      normalizeWhatsAppPhone(value ?? '') == null
+          ? 'Enter 10 Indian digits or a number with +country code.'
+          : null;
   static String? requiredText(String? value, {int max = 120}) {
     final text = value?.trim() ?? '';
     if (text.isEmpty) return 'This field is required.';
